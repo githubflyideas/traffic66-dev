@@ -10,11 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"runtime"
-	"runtime/debug"
 	"strconv"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -25,37 +21,6 @@ import (
 	"github.com/githubflyideas/traffic66/internal/pipeline"
 	"github.com/githubflyideas/traffic66/internal/store"
 )
-
-// loadSetup applies the program's memory rules (database share and the same
-// soft limit for Go, each at least 256 MB) and skips machines too small for
-// a load test, so an undersized runner is not mistaken for a product failure.
-func loadSetup(t *testing.T) float64 {
-	if os.Getenv("T66_LOAD") == "" {
-		t.Skip("set T66_LOAD=1 to run the load test")
-	}
-	total := store.TotalMemory()
-	if total < 1500<<20 {
-		t.Skipf("load test needs at least 1.5 GB of memory; this machine has %d MB", total>>20)
-	}
-	frac := 0.10
-	if v, err := strconv.ParseFloat(os.Getenv("T66_LOAD_MEMORY"), 64); err == nil {
-		frac = v
-	}
-	if os.Getenv("GOMEMLIMIT") == "" {
-		lim := int64(float64(total) * frac)
-		if lim < 256<<20 {
-			lim = 256 << 20
-		}
-		debug.SetMemoryLimit(lim)
-	}
-	return frac
-}
-
-func cpuTime() time.Duration {
-	var ru syscall.Rusage
-	syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
-}
 
 // TestLoadUDP sends IPFIX over UDP at the design rate and checks that
 // nothing is dropped. Run with T66_LOAD=1 (optionally T66_LOAD_RATE, _SECS).
@@ -237,20 +202,6 @@ func TestLoadQueries(t *testing.T) {
 	timeIt("one host, all loaded data: top 66 servers", func() error { _, e := st.TopN(full, "server", 66); return e })
 	timeIt("one host, all loaded data: series", func() error { _, e := st.SeriesByApp(full, 6); return e })
 	timeIt("latest 200 flow records (detail)", func() error { _, e := st.Records(last1h, 200); return e })
-}
-
-func logPeakMemory(t *testing.T) {
-	runtime.GC()
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
-	t.Logf("Go heap in use after GC: %d MB (Go total from the OS: %d MB)", ms.HeapInuse>>20, ms.Sys>>20)
-	if b, err := os.ReadFile("/proc/self/status"); err == nil {
-		for _, l := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(l, "VmHWM") {
-				t.Logf("peak memory (resident): %s", strings.TrimSpace(strings.TrimPrefix(l, "VmHWM:")))
-			}
-		}
-	}
 }
 
 // TestLoadSFlow sends sFlow over UDP as Nexus switches do (expanded samples,
